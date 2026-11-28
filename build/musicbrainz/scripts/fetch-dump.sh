@@ -106,16 +106,27 @@ if [[ $TARGET != sample &&
 	! -a  "$SEARCH_DUMP_DIR/.for-non-commercial-use"
 ]]
 then
+	# Under `set -e`, a `read` that hits end of input (stdin closed or not a
+	# terminal, as with cron, CI or `docker compose run` without -i) would exit
+	# the script silently, so say why and how to answer without a prompt.
+	no_reply() {
+		echo >&2
+		echo >&2 "$SCRIPT_NAME: no answer to whether the data is for commercial use (stdin is closed or is not a terminal, so the question could not be asked)."
+		echo >&2 "To fetch the dump without this question, create one of these files first, then run it again:"
+		echo >&2 "  touch \"$DB_DUMP_DIR/.for-non-commercial-use\""
+		echo >&2 "  touch \"$DB_DUMP_DIR/.for-commercial-use\"  # see https://metabrainz.org/supporters/account-type"
+		exit 1
+	}
 	prompt=$(cat <<-EOQ
 		The data you are about to download is provided by the MetaBrainz Foundation.
 		Are you planning to use this data for commercial or business purposes?
 		(y/n)
 	EOQ
 	)
-	read -e -p "$prompt " -r
+	read -e -p "$prompt " -r || no_reply
 	while [[ ! ${REPLY:0:1} =~ [YNyn] ]]
 	do
-		read -e -p "Invalid reply. Yes or no? " -r
+		read -e -p "Invalid reply. Yes or no? " -r || no_reply
 	done
 	echo
 	if [[ ${REPLY:0:1} =~ [Yy] ]]
@@ -131,7 +142,7 @@ then
 			[Press any key when OK]
 		EOQ
 		)
-		read -e -N 1 -p "$prompt" -r -s
+		read -e -N 1 -p "$prompt" -r -s || true # the question is answered; no key to read is fine
 		echo OK
 		touch "$DB_DUMP_DIR/.for-commercial-use"
 	else
@@ -146,7 +157,7 @@ then
 			[Press any key when OK]
 		EOQ
 		)
-		read -e -N 1 -p "$prompt" -r -s
+		read -e -N 1 -p "$prompt" -r -s || true # the question is answered; no key to read is fine
 		echo OK
 		touch "$DB_DUMP_DIR/.for-non-commercial-use"
 	fi
