@@ -7,6 +7,7 @@ SEARCH_DUMP_DIR=/media/searchdump
 BASE_FTP_URL=''
 BASE_DOWNLOAD_URL="$MUSICBRAINZ_BASE_DOWNLOAD_URL"
 TARGET=''
+DATA_USE=''
 WGET_CMD=(wget)
 
 SCRIPT_NAME=$(basename "$0")
@@ -29,6 +30,9 @@ Options:
                                 these should be separated with whitespace,
                                 the list should be a single argument
                                 (escape whitespaces if needed).
+  --for-commercial-use          Answer in advance that the data is for commercial
+  --for-non-commercial-use      or non-commercial use, instead of being asked
+                                (for example when stdin is not a terminal).
 
   -h, --help                    Print this help message and exit.
 EOH
@@ -72,6 +76,15 @@ do
 			WGET_CMD+=("${WGET_OPTIONS[@]}")
 			unset WGET_OPTIONS
 			;;
+		--for-commercial-use | --for-non-commercial-use )
+			if [[ -n $DATA_USE && $DATA_USE != "${1#--for-}" ]]
+			then
+				echo >&2 "$SCRIPT_NAME: --for-commercial-use and --for-non-commercial-use cannot be combined"
+				echo >&2 "Try '$SCRIPT_NAME --help' for usage."
+				exit 64 # EX_USAGE
+			fi
+			DATA_USE="${1#--for-}"
+			;;
 		-h | --help )
 			echo "$HELP"
 			exit 0 # EX_OK
@@ -106,50 +119,69 @@ if [[ $TARGET != sample &&
 	! -a  "$SEARCH_DUMP_DIR/.for-non-commercial-use"
 ]]
 then
-	prompt=$(cat <<-EOQ
-		The data you are about to download is provided by the MetaBrainz Foundation.
-		Are you planning to use this data for commercial or business purposes?
-		(y/n)
-	EOQ
-	)
-	read -e -p "$prompt " -r
-	while [[ ! ${REPLY:0:1} =~ [YNyn] ]]
-	do
-		read -e -p "Invalid reply. Yes or no? " -r
-	done
-	echo
-	if [[ ${REPLY:0:1} =~ [Yy] ]]
+	if [[ -z $DATA_USE ]]
 	then
+		# Under `set -e`, a `read` that hits end of input (stdin closed or not a
+		# terminal, as with cron, CI or `docker compose run` without -i) would exit
+		# the script silently, so say why and how to answer without a prompt.
+		no_reply() {
+			echo >&2
+			echo >&2 "$SCRIPT_NAME: no answer to whether the data is for commercial use (stdin is closed or is not a terminal, so the question could not be asked)."
+			echo >&2 "Run it again with --for-non-commercial-use or --for-commercial-use (see https://metabrainz.org/supporters/account-type), for example:"
+			echo >&2 "  $SCRIPT_NAME --for-non-commercial-use $TARGET"
+			exit 1
+		}
 		prompt=$(cat <<-EOQ
+			The data you are about to download is provided by the MetaBrainz Foundation.
+			Are you planning to use this data for commercial or business purposes?
+			(y/n)
+		EOQ
+		)
+		read -e -p "$prompt " -r || no_reply
+		while [[ ! ${REPLY:0:1} =~ [YNyn] ]]
+		do
+			read -e -p "Invalid reply. Yes or no? " -r || no_reply
+		done
+		echo
+		if [[ ${REPLY:0:1} =~ [Yy] ]]
+		then
+			DATA_USE=commercial-use
+		else
+			DATA_USE=non-commercial-use
+		fi
+		ASKED=1
+	fi
+	if [[ $DATA_USE == commercial-use ]]
+	then
+		message=$(cat <<-EOQ
 			The MetaBrainz Foundation is supported by commercial users of our data and
 			through end-user donations. If you are using our data in a commercial context,
 			we require you to support MetaBrainz financially in order for us ensure the
 			availability of these datasets in the future.
 			
 			Please sign up at https://metabrainz.org/supporters/account-type
-			
-			[Press any key when OK]
 		EOQ
 		)
-		read -e -N 1 -p "$prompt" -r -s
-		echo OK
-		touch "$DB_DUMP_DIR/.for-commercial-use"
 	else
-		prompt=$(cat <<-EOQ
+		message=$(cat <<-EOQ
 			Could you please sign up at https://metabrainz.org/supporters/account-type
 			(for free!) so that we may better understand how our data is being used?
 			
 			We also encourage our non-commercial users who can afford it to make a donation
 			to the MetaBrainz Foundation so that we may continue our mission:
 			https://metabrainz.org/donate
-			
-			[Press any key when OK]
 		EOQ
 		)
-		read -e -N 1 -p "$prompt" -r -s
-		echo OK
-		touch "$DB_DUMP_DIR/.for-non-commercial-use"
 	fi
+	if [[ -n ${ASKED:-} ]]
+	then
+		read -e -N 1 -p "$message"$'\n\n[Press any key when OK]' -r -s || true # the question is answered; no key to read is fine
+		echo OK
+	else
+		echo "$message"
+		echo
+	fi
+	touch "$DB_DUMP_DIR/.for-$DATA_USE"
 fi
 
 # Keep support for (deprecated) FTP option (which still takes precedence)
