@@ -469,7 +469,13 @@ You may want to set more or less memory for any of these services,
 depending on your available resources or on your priorities.
 
 For example, to set 4GB to each of `db` and `search` services,
-create a file `local/compose/memory-settings.yml` as follows:
+first create the directory:
+
+```bash
+mkdir -p local/compose
+```
+
+Then create a file `local/compose/memory-settings.yml` as follows:
 
 ```yaml
 # Description: Customize memory settings
